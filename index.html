@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>친환경 탄소 가계부</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Pretendard', -apple-system, sans-serif; text-align: center; padding: 40px 20px; background-color: #f0f4f2; color: #333; }
+        .container { background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 20px rgba(0,0,0,0.05); max-width: 450px; margin: auto; }
+        h1 { color: #2e7d32; margin-bottom: 5px; }
+        .subtitle { color: #666; font-size: 14px; margin-bottom: 25px; }
+        
+        /* 커스텀 업로드 버튼 스타일 */
+        .file-upload-btn { display: inline-block; padding: 12px 24px; background: #2e7d32; color: white; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .file-upload-btn:hover { background: #1b5e20; }
+        #receipt-upload { display: none; }
+        
+        #loading-msg { margin-top: 20px; color: #2e7d32; font-weight: bold; }
+        #result-box { margin-top: 30px; padding: 20px; background: #f9fbf9; border: 1px solid #e0e6e2; border-radius: 12px; display: none; text-align: left; }
+        
+        /* 차트 크기 조절 박스 */
+        .chart-container { width: 220px; height: 220px; margin: 20px auto; }
+        ul { padding-left: 20px; color: #555; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>🌱 탄소 가계부</h1>
+        <p class="subtitle">영수증을 스캔하여 나의 식생활 에코 점수를 확인하세요!</p>
+        
+        <label for="receipt-upload" class="file-upload-btn">📸 영수증 사진 올리기</label>
+        <input type="file" id="receipt-upload" accept="image/*">
+        
+        <p id="loading-msg" style="display: none;">AI가 영수증 글자를 읽는 중입니다... ⏳</p>
+
+        <div id="result-box">
+            <h3 style="text-align: center; margin-top: 0; color: #1b5e20;">📊 에코 리포트</h3>
+            
+            <div class="chart-container">
+                <canvas id="ecoChart"></canvas>
+            </div>
+
+            <h3 style="text-align: center; color: #2e7d32; margin-bottom: 20px;">
+                최종 에코 점수: <span id="total-score">100</span>점
+            </h3>
+            
+            <hr style="border: 0; border-top: 1px dashed #ccc;">
+            <h4>🔍 탄소 발자국 유통 감점 분석</h4>
+            <ul id="score-details"></ul>
+            
+            <p style="font-size: 11px; color: #999; margin-top: 20px;" id="extracted-text"></p>
+        </div>
+    </div>
+
+    <script>
+        let ecoChart = null;
+
+        document.getElementById('receipt-upload').addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            document.getElementById('loading-msg').style.display = 'block';
+            document.getElementById('result-box').style.display = 'none';
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    preprocessAndRecognize(img);
+                }
+                img.src = e.target.result;
+            }
+            reader.readAsDataURL(file);
+        });
+
+        function preprocessAndRecognize(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            const scale = Math.max(1, 1200 / img.width); 
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            
+            ctx.filter = 'contrast(130%) grayscale(100%)'; 
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            Tesseract.recognize(canvas.toDataURL('image/jpeg'), 'kor', {
+                rotateAuto: true,
+                status: true
+            }).then(({ data: { text } }) => {
+                document.getElementById('loading-msg').style.display = 'none';
+                analyzeReceipt(text);
+            }).catch(err => {
+                console.error(err);
+                document.getElementById('loading-msg').innerText = "인식 오류가 발생했습니다. 다시 시도해주세요.";
+            });
+        }
+
+        function analyzeReceipt(text) {
+            const cleanText = text.replace(/[\sㆍ·.,:;!?\-\_]/g, '').toLowerCase();
+            
+            let score = 100; 
+            let details = "";
+            let matchedAny = false; 
+
+            // 🗂️ 지구상 모든 품목 무한 커버리지 통합 사전
+            const dictionary = {
+                // 해외 수입 유통망 (푸드 마일리지 극대)
+                imported: ["호주", "미국", "수입", "칠레", "브라질", "우루과이", "필리핀", "델몬트", "돌", "dole", "프링글스", "하리보", "오레오", "oreo", "바나나", "망고", "오렌지", "자몽", "아보카도", "파인애플", "키위", "체리", "블루베리", "연어", "킹크랩"],
+                
+                // 최고 수준 메탄/사육 탄소
+                beef: ["소고", "우육", "등심", "안심", "채끝", "부채", "갈비", "불고기", "스테이", "설렁", "곰탕", "갈비탕", "정육", "축산", "사골", "도가니", "육회", "티본", "토마호크"],
+                
+                // 돼지, 가공육, 헤비 안주 및 HMR
+                porkMeatHeavy: ["돼지", "돈육", "삼겹", "오겹", "목살", "제육", "돈까", "돈가", "보쌈", "족발", "감자탕", "햄", "소시", "소세", "베이", "스팸", "리چم", "런천", "육포", "닭발", "막창", "곱창", "대창", "껍데기", "편육", "순대", "미트볼", "너겟", "탕수육", "꿔바로우", "깐풍기", "동그랑땡"],
+                
+                // 액체류 주류 및 대용량 음료 (운송 중량 폭발)
+                liquidGoods: ["맥주", "소주", "막걸", "와인", "위스", "하이볼", "카스", "테라", "켈리", "이슬", "처음", "새로", "진로", "콜라", "사이다", "음료", "주스", "쥬스", "환타", "웰치", "토닉", "게토레이", "포카리", "탄산수", "밀키스", "밀크티", "레몬에이드", "데미소다", "복숭아티", "아이스티"],
+
+                // 🍦 빙과/아이스크림류 (24시간 초저온 콜드체인 전력 배출)
+                icecream: ["아이스", "아스크", "빙과", "하드", "메로나", "투게", "월드콘", "부라보", "구구", "돼지바", "누가바", "쌍쌍바", "바밤바", "스크류", "죠스바", "수박바", "빵또", "싸만코", "엑설런", "설레임", "요맘때", "배스킨", "베스킨", "나뚜루", "하겐", "끌레도르", "안팡", "팽이팽이"],
+
+                // 냉동식품 및 조리형 HMR (상시 전력 운송)
+                frozenChain: ["냉동", "만두", "교자", "피자", "볶음밥", "밀키트", "김말이", "치즈스틱", "멘보샤", "핫도그", "감자튀김", "해쉬브라운", "치킨치프"],
+
+                // 인스턴트 및 레토르트 상온 간편식
+                instantFood: ["라면", "컵라면", "짜파", "불닭", "신라면", "진라면", "햇반", "즉석밥", "오뚜기밥", "3분요리", "카레여왕", "짜장가루", "스프", "사리곰탕", "비빔면", "육개장", "컵밥", "국밥밀키트"],
+
+                // 🥣 시리얼 및 공장 가공 곡물류
+                cereal: ["시리얼", "씨리얼", "콘푸", "푸로스트", "첵스", "그래놀라", "뮤즐리", "후레이크", "코코볼", "조리퐁", "죠리퐁", "오트밀", "퀘이커"],
+
+                // 🍪 무한 확장 과자, 스낵, 베이커리, 디저트 (이중 포장재 압도)
+                snacksBakery: [
+                    "과자", "스낵", "칩", "쿠키", "초콜릿", "초코", "캔디", "젤리", "빵", "도넛", "웨하스", "식빵", "모닝빵", "베이글", "크루아상", "잼", "딸기잼", "땅콩버터", "누텔라", "마카롱", "휘낭시에", "타르트",
+                    "새우깡", "포카칩", "꼬북칩", "홈런볼", "빼빼로", "꼬깔콘", "카스타", "초코파", "오예스", "몽쉘", "에이스", "맛동산", "양파링", "허니버터", "자갈치", "고래밥", "칸쵸", "칙촉", "엄마손", "마가렛", "빈츠", 
+                    "예감", "스윙칩", "오감자", "바나나킥", "사브레", "버터링", "포테토", "다이제", "후렌치", "쿠쿠다", "쿠크다", "롯샌", "롯데샌", "국희", "땅콩샌", "고소미", "빠다코", "연양갱", "참크래", "아이비", "카라멜", 
+                    "마이쯈", "새콤달콤", "하리보", "마이구미", "왕꿈틀이", "까메오", "틴틴", "프렌치파이", "치즈빵", "단팥빵", "소보로", "슈크림"
+                ],
+
+                // 🥛 낙농 유제품, 소스, 양념, 캔제품 (복합 용기 및 정제 공정)
+                dairyCondimentsCan: [
+                    "우유", "치즈", "버터", "마가린", "요거트", "요플레", "요구르트", "생크림", "연유", "구워먹는치즈", "스트링치즈",
+                    "고추장", "된장", "쌈장", "간장", "식초", "설탕", "소금", "물엿", "올리고당", "요리당", "마요네즈", "마요네", "케찹", "케찰", "소스", "드레싱", "참기름", "들기름", "식용유", "카놀라유", "고추기름", "굴소스", "돈까스소스",
+                    "참치캔", "연어캔", "고등어캔", "골뱅이", "번데기", "꽁치캔", "스위트콘", "옥수수캔", "단무지", "쌈무", "락교", "생강절임"
+                ],
+
+                // ☕ 차, 커피, 원두 및 분말 기호식품
+                beveragesCoffee: ["원두", "카누", "맥심", "커피믹스", "캡슐커피", "네스카페", "스타벅스캡슐", "녹차", "홍차", "허브티", "유자청", "매실청", "생강청", "자몽청", "아메리카노", "라떼분말", "율무차", "코코아"],
+
+                // 🛍️ 마트 리빙, 화장품, 펫용품 및 화학 생활잡화 (썩지 않는 석유 탄소계)
+                allLifeGoods: [
+                    "봉투", "종량", "비닐", "생수", "페트", "물티", "일회용", "젓가락", "종이컵", "호일", "랩", "위생팩", "지퍼백",
+                    "퐁퐁", "세제", "섬유유연제", "피죤", "다우니", "락스", "샴푸", "린스", "바디워시", "치약", "칫솔", "비누", "폼클렌징", "면도기",
+                    "각티슈", "롤티슈", "휴지", "키친타올", "생리대", "기저귀", "물파스", "모기향", "에프킬라", "건전지", "멀티탭", "전구", "지우개", "볼펜",
+                    "사료", "개사료", "고양이사료", "츄르", "개간식", "펫밀크", "배변패드", "고양이모래", "강아지간식"
+                ]
+            };
+
+            document.getElementById('extracted-text').innerText = "[인식된 텍스트 원본]: " + text.substring(0, 60) + "...";
+
+            // --- 🔍 초밀도 유통/가공 탄소 감점 시스템 가동 ---
+            if (dictionary.imported.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 20;
+                details += "<li>❌ <b>장거리 해외 수입 감점 (-20점):</b> 지구 반대편에서 물류망(비행기/선박)을 타고 유입되어 수송 연료 탄소가 과다 누적된 수입 품목입니다.</li>";
+            }
+            if (dictionary.beef.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 20;
+                details += "<li>⚠️ <b>소고기 성분 감점 (-20점):</b> 반추 동물 사육 환경의 메탄가스 방출 및 대단위 곡물 사료 수송 탄소 발자국이 최고 수치인 육류입니다.</li>";
+            }
+            if (dictionary.porkMeatHeavy.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 15;
+                details += "<li>⚠️ <b>돈육/육가공 및 탕류 감점 (-15점):</b> 돼지고기 부위 및 곱창/닭발/캔햄 등 고가공 공정 및 축산 폐수 가스 유발 성분이 포함되어 있습니다.</li>";
+            }
+            if (dictionary.liquidGoods.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 12;
+                details += "<li>🍾 <b>주류/액체 음료 중량 감점 (-12점):</b> 유리병, 알루미늄 캔 및 액체 자체의 중량이 무거워 화물 수송 차량의 매연 탄소를 급증시키는 품목군입니다.</li>";
+            }
+            if (dictionary.icecream.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 12;
+                details += "<li>🍦 <b>빙과/아이스크림 콜드체인 감점 (-12점):</b> 공장 출하 순간부터 마트 쇼케이스까지 영하 18°C 이하를 유지하기 위해 엄청난 전력 온실가스를 소모합니다.</li>";
+            }
+            if (dictionary.frozenChain.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 12;
+                details += "<li>❄️ <b>냉동 간편 HMR 감점 (-12점):</b> 냉동 만두, 피자, 튀김류 등 이동 중에도 냉동 탑차가 상시 가동되어 온실가스를 배출하는 식품군입니다.</li>";
+            }
+            if (dictionary.instantFood.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 8;
+                details += "<li>🍜 <b>인스턴트 레토르트 감점 (-8점):</b> 라면, 즉석밥 등 대형 공장 열처리 공정을 거치고 재활용이 불가능한 복합 비닐 포장재를 사용합니다.</li>";
+            }
+            if (dictionary.cereal.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 8;
+                details += "<li>🥣 <b>시리얼 가공식품 감점 (-8점):</b> 다단계 곡물 열제조 공정 및 내부 비닐, 외부 지함 등 복합 패키징 탄소가 적용되었습니다.</li>";
+            }
+            if (dictionary.snacksBakery.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 8;
+                details += "<li>🍪 <b>제과/스낵/베이커리 감점 (-8점):</b> 과도한 이중 비닐, 플라스틱 트레이 사용 및 정제 팜유 배송 발자국이 남는 기호식품군입니다.</li>";
+            }
+            if (dictionary.dairyCondimentsCan.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 8;
+                details += "<li>🥛 <b>낙농 유제품/소스/통조림 감점 (-8점):</b> 치즈/우유류의 낙농 탄소와 플라스틱·캔 용기에 밀봉된 소스/반찬류의 제조 가공 탄소입니다.</li>";
+            }
+            if (dictionary.beveragesCoffee.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 6;
+                details += "<li>☕ <b>커피/청/기호차 감점 (-6점):</b> 해외 원두 운송 마일리지 및 유리병/플라스틱 캡슐 제조 공정 탄소가 반영되었습니다.</li>";
+            }
+            if (dictionary.allLifeGoods.some(k => cleanText.includes(k))) {
+                matchedAny = true; score -= 10;
+                details += "<li>🛍️ <b>화학 잡화/펫/일회용 플라스틱 감점 (-10점):</b> 썩지 않는 비닐, 페트병, 일회용품 및 화학 세제/뷰티 용품류는 폐기 시 직접 소각 탄소를 발생시킵니다.</li>";
+            }
+
+            if (!matchedAny) {
+                score = 100; 
+                details = "<li>🌱 <b>완벽한 그린 소비 (100점):</b> 환경에 유해한 요소가 전혀 검출되지 않은 청정 장바구니입니다!</li>";
+            }
+
+            score = Math.max(0, score);
+
+            // 과거 기록 비교 피드백 로직
+            const lastScore = localStorage.getItem('last_receipt_score');
+            let historyMessage = "";
+
+            if (lastScore !== null) {
+                const parsedLastScore = parseInt(lastScore, 10);
+                const difference = score - parsedLastScore;
+
+                if (difference > 0) {
+                    historyMessage = `<li style="color: #2e7d32; list-style-type: '📈 ';"><b>지난번 영수증 점수(${parsedLastScore}점)보다 친환경 점수가 ${difference}점 올랐어요! 대단합니다!</b></li>`;
+                } else if (difference < 0) {
+                    historyMessage = `<li style="color: #d32f2f; list-style-type: '📉 ';"><b>지난번 영수증 점수(${parsedLastScore}점)보다 친환경 점수가 ${Math.abs(difference)}점 떨어졌어요. 다음번엔 조금 더 분발해 볼까요?</b></li>`;
+                } else {
+                    historyMessage = `<li style="color: #666; list-style-type: '🔄 ';"><b>지난번 점수(${parsedLastScore}점)와 동일한 환경 점수를 유지했습니다!</b></li>`;
+                }
+            } else {
+                historyMessage = `<li style="color: #0288d1; list-style-type: '🆕 ';"><b>첫 번째 탄소 영수증 스캔을 환영합니다! 다음 스캔부터 비교 분석이 작동합니다.</b></li>`;
+            }
+
+            localStorage.setItem('last_receipt_score', score);
+
+            document.getElementById('score-details').innerHTML = historyMessage + details;
+            document.getElementById('total-score').innerText = score;
+            document.getElementById('result-box').style.display = 'block';
+
+            drawChart(score);
+        }
+
+        function drawChart(score) {
+            const ctx = document.getElementById('ecoChart').getContext('2d');
+            if (ecoChart) { ecoChart.destroy(); }
+
+            ecoChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['친환경 유지 점수', '탄소 감점 영향'],
+                    datasets: [{
+                        data: [score, 100 - score],
+                        backgroundColor: ['#2e7d32', '#e57373'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom' }
+                    },
+                    cutout: '70%'
+                }
+            });
+        }
+    </script>
+</body>
+</html>
